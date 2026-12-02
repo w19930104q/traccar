@@ -28,6 +28,8 @@ import org.traccar.model.ObjectOperation;
 import org.traccar.model.Permission;
 import org.traccar.model.User;
 import org.traccar.session.cache.CacheManager;
+import org.traccar.broadcast.BroadcastService;
+import org.traccar.model.RevokedToken;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
 import org.traccar.storage.query.Condition;
@@ -64,6 +66,9 @@ public class ShareResource extends BaseResource {
 
     @Inject
     private CacheManager cacheManager;
+
+    @Inject
+    private BroadcastService broadcastService;
 
     public record ShareLink(String token, Date expiration) {
     }
@@ -119,9 +124,14 @@ public class ShareResource extends BaseResource {
     }
 
     private ShareLink createLink(User share) throws StorageException, GeneralSecurityException, IOException {
-        return new ShareLink(
-                tokenManager.generateToken(share.getId(), share.getExpirationTime(), TokenPurpose.ACCESS),
-                share.getExpirationTime());
+        String token = tokenManager.generateToken(share.getId(), share.getExpirationTime(), TokenPurpose.ACCESS);
+        TokenManager.TokenData data = tokenManager.decodeToken(token);
+        share.set("shareTokenId", data.getId());
+        storage.updateObject(share, new Request(
+                new Columns.Include("attributes"),
+                new Condition.Equals("id", share.getId())));
+        cacheManager.invalidateObject(true, User.class, share.getId(), ObjectOperation.UPDATE);
+        return new ShareLink(token, share.getExpirationTime());
     }
 
     @Path("device")
@@ -158,6 +168,15 @@ public class ShareResource extends BaseResource {
 
     private Response removeShare(Class<? extends BaseModel> clazz, long id) throws Exception {
         User share = share(permissionsService.getUser(getUserId()), clazz, id, null, false);
+
+        Object tokenId = share.getAttributes().get("shareTokenId");
+        if (tokenId instanceof Number) {
+            RevokedToken revokedToken = new RevokedToken();
+            revokedToken.setId(((Number) tokenId).longValue());
+            storage.addObject(revokedToken, new Request(new Columns.Include("id")));
+            broadcastService.invalidateObject(true, RevokedToken.class, revokedToken.getId(), ObjectOperation.ADD);
+        }
+
         storage.removeObject(User.class, new Request(new Condition.Equals("id", share.getId())));
         cacheManager.invalidateObject(true, User.class, share.getId(), ObjectOperation.DELETE);
         return Response.noContent().build();

@@ -201,6 +201,9 @@ public class LoginService {
             throw new SecurityException("Unknown account");
         }
         user.checkDisabled();
+        if (user.getExpirationTime() != null && user.getExpirationTime().before(new Date())) {
+            throw new SecurityException("User account has expired");
+        }
     }
 
     private void checkUserCode(User user, Integer code) throws SecurityException {
