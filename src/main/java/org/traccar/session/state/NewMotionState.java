@@ -103,4 +103,26 @@ public class NewMotionState {
         changed = true;
     }
 
+    private boolean hasPendingStop;
+
+    public boolean getHasPendingStop() {
+        return hasPendingStop;
+    }
+
+    private CompactPosition pendingStopPosition;
+
+    public CompactPosition getPendingStopPosition() {
+        return pendingStopPosition;
+    }
+
+    public void setPendingStop(CompactPosition position) {
+        this.hasPendingStop = true;
+        this.pendingStopPosition = position;
+    }
+
+    public void clearPendingStop() {
+        this.hasPendingStop = false;
+        this.pendingStopPosition = null;
+    }
+
 }

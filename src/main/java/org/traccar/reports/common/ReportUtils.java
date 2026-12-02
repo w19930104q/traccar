@@ -354,6 +354,36 @@ public class ReportUtils {
             NewMotionState motionState = new NewMotionState();
             motionState.setPositions(motionPositions);
 
+            Date historyFrom = new Date(from.getTime() - minDuration);
+            try (var historyStream = PositionUtil.getPositionsStream(
+                    storage, device.getId(), historyFrom, from, 0, 0)) {
+                for (var iterator = historyStream.iterator(); iterator.hasNext();) {
+                    Position position = iterator.next();
+                    if (motionPositions.isEmpty()) {
+                        boolean initialValue = position.getBoolean(
+                                tripsConfig.getUseIgnition() && position.hasAttribute(Position.KEY_IGNITION)
+                                        ? Position.KEY_IGNITION : Position.KEY_MOTION);
+                        motionState.setMotionStreak(initialValue);
+                        motionState.setEventPosition(position);
+                    }
+                    NewMotionProcessor.updateState(
+                            motionState, position, minDistance, minDuration, stopGap,
+                            tripsConfig.getUseIgnition(), true);
+                    motionPositions.add(new CompactPosition(position));
+                    while (motionPositions.size() > 1) {
+                        var motionIterator = motionPositions.iterator();
+                        motionIterator.next();
+                        CompactPosition second = motionIterator.next();
+                        CompactPosition last = motionPositions.peekLast();
+                        if (last.fixTime().getTime() - second.fixTime().getTime() >= minDuration) {
+                            motionPositions.poll();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+
             try (var stream = PositionUtil.getPositionsStream(storage, device.getId(), from, to, 0, 0)) {
                 for (var iterator = stream.iterator(); iterator.hasNext();) {
                     Position position = iterator.next();
@@ -365,13 +395,12 @@ public class ReportUtils {
                             startPosition = position;
                             maxSpeed = position.getSpeed();
                         }
-                        motionState.setMotionStreak(initialValue);
-                        motionState.setEventPosition(position);
                     }
                     maxSpeed = Math.max(maxSpeed, position.getSpeed());
                     positionMap.put(position.getId(), position);
                     NewMotionProcessor.updateState(
-                            motionState, position, minDistance, minDuration, stopGap, tripsConfig.getUseIgnition());
+                            motionState, position, minDistance, minDuration, stopGap,
+                            tripsConfig.getUseIgnition(), true);
                     if (!motionState.getEvents().isEmpty()) {
                         for (Event event : motionState.getEvents()) {
                             event.set("maxSpeed", maxSpeed);

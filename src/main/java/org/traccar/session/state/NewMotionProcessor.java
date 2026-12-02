@@ -33,6 +33,12 @@ public final class NewMotionProcessor {
     public static void updateState(
             NewMotionState state, Position position,
             double minDistance, long minDuration, long stopGap, boolean useIgnition) {
+        updateState(state, position, minDistance, minDuration, stopGap, useIgnition, false);
+    }
+
+    public static void updateState(
+            NewMotionState state, Position position,
+            double minDistance, long minDuration, long stopGap, boolean useIgnition, boolean deferStops) {
 
         CompactPosition current = new CompactPosition(position);
         List<Event> events = new ArrayList<>();
@@ -41,6 +47,9 @@ public final class NewMotionProcessor {
         if (useIgnition && position.hasAttribute(Position.KEY_IGNITION)) {
             boolean ignition = position.getBoolean(Position.KEY_IGNITION);
             if (state.getMotionStreak() != ignition) {
+                if (deferStops && state.getHasPendingStop()) {
+                    state.clearPendingStop();
+                }
                 state.setMotionStreak(ignition);
                 addEvent(state, events, ignition ? Event.TYPE_DEVICE_MOVING : Event.TYPE_DEVICE_STOPPED, current);
             }
@@ -55,11 +64,20 @@ public final class NewMotionProcessor {
         double minAverageSpeed = minDistance / minDuration;
 
         CompactPosition last = positions.peekLast();
+        if (last != null && last.id() == position.getId()) {
+            var iterator = positions.descendingIterator();
+            iterator.next();
+            last = iterator.hasNext() ? iterator.next() : null;
+        }
+
         if (last != null) {
             long gap = position.getFixTime().getTime() - last.fixTime().getTime();
-            double gapDistance = position.getDouble(Position.KEY_DISTANCE);
+            double gapDistance = DistanceCalculator.distance(last, current);
             double gapAverageSpeed = gap > 0 ? gapDistance / gap : Double.NaN;
             if (gap > stopGap && gapDistance >= minDistance && gapAverageSpeed > minAverageSpeed) {
+                if (deferStops && state.getHasPendingStop()) {
+                    emitPendingStop(state, events);
+                }
                 if (state.getMotionStreak()) {
                     addEvent(state, events, Event.TYPE_DEVICE_STOPPED, last);
                 }
@@ -67,6 +85,14 @@ public final class NewMotionProcessor {
                 addEvent(state, events, Event.TYPE_DEVICE_STOPPED, current);
                 state.setMotionStreak(false);
                 return;
+            }
+        }
+
+        if (deferStops && state.getHasPendingStop()) {
+            long pendingDuration = position.getFixTime().getTime()
+                    - state.getPendingStopPosition().fixTime().getTime();
+            if (pendingDuration >= stopGap) {
+                emitPendingStop(state, events);
             }
         }
 
@@ -85,8 +111,17 @@ public final class NewMotionProcessor {
                 return;
             }
         } else {
+            double referenceLat;
+            double referenceLon;
+            if (deferStops && state.getHasPendingStop()) {
+                referenceLat = state.getPendingStopPosition().latitude();
+                referenceLon = state.getPendingStopPosition().longitude();
+            } else {
+                referenceLat = state.getEventLatitude();
+                referenceLon = state.getEventLongitude();
+            }
             double distance = DistanceCalculator.distance(
-                    state.getEventLatitude(), state.getEventLongitude(),
+                    referenceLat, referenceLon,
                     position.getLatitude(), position.getLongitude());
             if (distance < minDistance) {
                 return;
@@ -94,6 +129,18 @@ public final class NewMotionProcessor {
         }
 
         boolean moving = !state.getMotionStreak();
+        if (deferStops && moving && state.getHasPendingStop()) {
+            long stopDuration = position.getFixTime().getTime()
+                    - state.getPendingStopPosition().fixTime().getTime();
+            if (stopDuration < stopGap) {
+                state.setMotionStreak(true);
+                state.setEventPosition(state.getPendingStopPosition());
+                state.clearPendingStop();
+                return;
+            }
+            emitPendingStop(state, events);
+        }
+
         CompactPosition eventPosition = current;
         CompactPosition next = current;
         for (var iterator = positions.descendingIterator(); iterator.hasNext();) {
@@ -109,7 +156,7 @@ public final class NewMotionProcessor {
 
             double legDistance = DistanceCalculator.distance(candidate, next);
             boolean legMoving = legDistance / legDuration > minAverageSpeed;
-            boolean firstStartLeg = moving && candidate == positions.peekLast();
+            boolean firstStartLeg = moving && candidate == last;
             if (!firstStartLeg && legMoving != moving) {
                 break;
             }
@@ -118,8 +165,30 @@ public final class NewMotionProcessor {
             next = candidate;
         }
 
-        state.setMotionStreak(moving);
-        addEvent(state, events, moving ? Event.TYPE_DEVICE_MOVING : Event.TYPE_DEVICE_STOPPED, eventPosition);
+        if (!moving) {
+            if (deferStops) {
+                state.setPendingStop(eventPosition);
+                state.setMotionStreak(false);
+            } else {
+                state.setMotionStreak(false);
+                addEvent(state, events, Event.TYPE_DEVICE_STOPPED, eventPosition);
+            }
+        } else {
+            state.setMotionStreak(true);
+            addEvent(state, events, Event.TYPE_DEVICE_MOVING, eventPosition);
+        }
+    }
+
+    private static void emitPendingStop(NewMotionState state, List<Event> events) {
+        if (state.getHasPendingStop()) {
+            CompactPosition p = state.getPendingStopPosition();
+            Event stopEvent = new Event(Event.TYPE_DEVICE_STOPPED, p.deviceId());
+            stopEvent.setPositionId(p.id());
+            stopEvent.setEventTime(p.fixTime());
+            events.add(stopEvent);
+            state.setEventPosition(p);
+            state.clearPendingStop();
+        }
     }
 
     private static void addEvent(NewMotionState state, List<Event> events, String type, CompactPosition position) {
