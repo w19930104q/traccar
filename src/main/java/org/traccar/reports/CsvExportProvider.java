@@ -21,6 +21,7 @@ import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.helper.model.PositionUtil;
 import org.traccar.helper.model.UserUtil;
+import org.traccar.model.Device;
 import org.traccar.model.Geofence;
 import org.traccar.model.Position;
 import org.traccar.model.User;
@@ -75,12 +76,17 @@ public class CsvExportProvider {
         var server = permissionsService.getServer();
         var user = permissionsService.getUser(userId);
 
+        permissionsService.checkPermission(Device.class, userId, deviceId);
+
         DateTimeFormatter dateFormat = DATE_FORMAT.withZone(UserUtil.getTimezone(server, user).toZoneId());
 
         Geofence geofence = geofenceId == 0 ? null : storage.getObject(Geofence.class, new Request(
                 new Columns.All(), new Condition.And(
                         new Condition.Equals("id", geofenceId),
                         new Condition.Permission(User.class, userId, Geofence.class))));
+        if (geofenceId != 0 && geofence == null) {
+            throw new SecurityException("Geofence access denied");
+        }
 
         List<Position> positions;
         try (var stream = PositionUtil.getPositionsStream(

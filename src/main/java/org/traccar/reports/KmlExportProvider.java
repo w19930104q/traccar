@@ -15,6 +15,7 @@
  */
 package org.traccar.reports;
 
+import org.traccar.api.security.PermissionsService;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.helper.model.PositionUtil;
@@ -47,16 +48,20 @@ public class KmlExportProvider {
 
     private final Config config;
     private final Storage storage;
+    private final PermissionsService permissionsService;
 
     @Inject
-    public KmlExportProvider(Config config, Storage storage) {
+    public KmlExportProvider(Config config, Storage storage, PermissionsService permissionsService) {
         this.config = config;
         this.storage = storage;
+        this.permissionsService = permissionsService;
     }
 
     public void generate(
             OutputStream outputStream, long userId, long deviceId, long geofenceId, Date from, Date to)
             throws StorageException, XMLStreamException {
+
+        permissionsService.checkPermission(Device.class, userId, deviceId);
 
         var device = storage.getObject(Device.class, new Request(
                 new Columns.All(), new Condition.Equals("id", deviceId)));
@@ -65,6 +70,9 @@ public class KmlExportProvider {
                 new Columns.All(), new Condition.And(
                         new Condition.Equals("id", geofenceId),
                         new Condition.Permission(User.class, userId, Geofence.class))));
+        if (geofenceId != 0 && geofence == null) {
+            throw new SecurityException("Geofence access denied");
+        }
 
         XMLStreamWriter writer = XMLOutputFactory.newFactory()
                 .createXMLStreamWriter(outputStream, StandardCharsets.UTF_8.name());

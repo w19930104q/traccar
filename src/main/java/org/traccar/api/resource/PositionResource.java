@@ -16,11 +16,13 @@
 package org.traccar.api.resource;
 
 import org.traccar.api.BaseResource;
+import org.traccar.broadcast.BroadcastService;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.helper.model.PositionUtil;
 import org.traccar.model.Device;
 import org.traccar.model.Geofence;
+import org.traccar.model.ObjectOperation;
 import org.traccar.model.Position;
 import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
@@ -30,6 +32,7 @@ import org.traccar.reports.KmlExportProvider;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
 import org.traccar.storage.query.Condition;
+import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
@@ -71,6 +74,9 @@ public class PositionResource extends BaseResource {
 
     @Inject
     private Config config;
+
+    @Inject
+    private BroadcastService broadcastService;
 
     @GET
     public Stream<Position> getJson(
@@ -158,6 +164,23 @@ public class PositionResource extends BaseResource {
         conditions.add(new Condition.Equals("deviceId", deviceId));
         conditions.add(new Condition.Between("fixTime", from, to));
         storage.removeObject(Position.class, new Request(Condition.merge(conditions)));
+
+        Device device = storage.getObject(Device.class, new Request(
+                new Columns.Include("id", "positionId"), new Condition.Equals("id", deviceId)));
+        if (device != null && device.getPositionId() > 0) {
+            Position deletedPosition = storage.getObject(Position.class, new Request(
+                    new Columns.Include("id"), new Condition.Equals("id", device.getPositionId())));
+            if (deletedPosition == null) {
+                Position latestPosition = storage.getObject(Position.class, new Request(
+                        new Columns.Include("id"),
+                        new Condition.Equals("deviceId", deviceId),
+                        new Order("fixTime", true, 1)));
+                device.setPositionId(latestPosition != null ? latestPosition.getId() : 0);
+                storage.updateObject(device, new Request(
+                        new Columns.Include("positionId"), new Condition.Equals("id", deviceId)));
+                broadcastService.invalidateObject(Device.class, deviceId, ObjectOperation.UPDATE);
+            }
+        }
 
         return Response.status(Response.Status.NO_CONTENT).build();
     }

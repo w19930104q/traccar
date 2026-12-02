@@ -84,6 +84,7 @@ public class RouteReportProvider {
     public void getExcel(OutputStream outputStream,
             long userId, Collection<Long> deviceIds, Collection<Long> groupIds,
             Date from, Date to) throws StorageException, IOException {
+        namesCount.clear();
         int limit = config.getInteger(Keys.REPORT_MAX_POSITIONS);
 
         ArrayList<DeviceReportSection> devicesRoutes = new ArrayList<>();
