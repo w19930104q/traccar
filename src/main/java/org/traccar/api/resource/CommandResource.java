@@ -33,6 +33,7 @@ import org.traccar.model.Device;
 import org.traccar.model.Group;
 import org.traccar.model.Position;
 import org.traccar.model.QueuedCommand;
+import org.traccar.model.SentCommand;
 import org.traccar.model.Typed;
 import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
@@ -92,6 +93,13 @@ public class CommandResource extends ExtendedObjectResource<Command> {
         } else {
             return null;
         }
+    }
+
+    @GET
+    @Path("sent")
+    public Collection<SentCommand> getSent(@QueryParam("deviceId") long deviceId) throws StorageException {
+        permissionsService.checkPermission(Device.class, getUserId(), deviceId);
+        return commandsManager.getSentCommands(deviceId);
     }
 
     @GET

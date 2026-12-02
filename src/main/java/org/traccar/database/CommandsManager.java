@@ -28,6 +28,7 @@ import org.traccar.model.Event;
 import org.traccar.model.ObjectOperation;
 import org.traccar.model.Position;
 import org.traccar.model.QueuedCommand;
+import org.traccar.model.SentCommand;
 import org.traccar.session.ConnectionManager;
 import org.traccar.session.DeviceSession;
 import org.traccar.session.cache.CacheManager;
@@ -42,6 +43,7 @@ import org.traccar.storage.query.Request;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import java.util.Date;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -76,6 +78,9 @@ public class CommandsManager implements BroadcastInterface {
     }
 
     public QueuedCommand sendCommand(Command command) throws Exception {
+        SentCommand sentCommand = SentCommand.fromCommand(command);
+        long sentCommandId;
+
         long deviceId = command.getDeviceId();
         Device device = storage.getObject(Device.class, new Request(
                 new Columns.All(), new Condition.Equals("id", deviceId)));
@@ -94,31 +99,50 @@ public class CommandsManager implements BroadcastInterface {
                 throw new RuntimeException("SMS not configured");
             }
             if (position != null) {
+                sentCommand.setStatus(SentCommand.STATUS_SENT);
+                sentCommandId = storage.addObject(sentCommand, new Request(new Columns.Exclude("id")));
                 protocol.sendTextCommand(device.getPhone(), command);
+                return null;
             } else if (command.getType().equals(Command.TYPE_CUSTOM)) {
+                sentCommand.setStatus(SentCommand.STATUS_SENT);
+                sentCommandId = storage.addObject(sentCommand, new Request(new Columns.Exclude("id")));
                 smsManager.sendMessage(device.getPhone(), command.getString(Command.KEY_DATA), true).get();
+                sentCommand.setStatus(SentCommand.STATUS_COMPLETED);
+                sentCommand.setAcknowledgedTime(new Date());
+                storage.updateObject(sentCommand, new Request(
+                        new Columns.Include("status", "acknowledgedtime"),
+                        new Condition.Equals("id", sentCommandId)));
+                return null;
             } else {
                 throw new RuntimeException("Command " + command.getType() + " is not supported");
             }
         } else {
             CommandSender sender = commandSenderManager.getSender(device);
             if (sender != null) {
+                sentCommand.setStatus(SentCommand.STATUS_SENT);
+                sentCommandId = storage.addObject(sentCommand, new Request(new Columns.Exclude("id")));
                 sender.sendCommand(device, command);
+                return null;
             } else {
                 DeviceSession deviceSession = connectionManager.getDeviceSession(deviceId);
                 if (deviceSession != null && deviceSession.supportsLiveCommands()) {
+                    sentCommand.setStatus(SentCommand.STATUS_SENT);
+                    sentCommandId = storage.addObject(sentCommand, new Request(new Columns.Exclude("id")));
                     deviceSession.sendCommand(command);
+                    return null;
                 } else if (!command.getBoolean(Command.KEY_NO_QUEUE)) {
                     QueuedCommand queuedCommand = QueuedCommand.fromCommand(command);
                     queuedCommand.setId(storage.addObject(queuedCommand, new Request(new Columns.Exclude("id"))));
+                    sentCommand.setStatus(SentCommand.STATUS_QUEUED);
+                    sentCommandId = storage.addObject(sentCommand, new Request(new Columns.Exclude("id")));
                     broadcastService.updateCommand(true, deviceId);
+                    sentCommand.setId(sentCommandId);
                     return queuedCommand;
                 } else {
                     throw new RuntimeException("Failed to send command");
                 }
             }
         }
-        return null;
     }
 
     public Collection<Command> readQueuedCommands(long deviceId) {
@@ -136,6 +160,8 @@ public class CommandsManager implements BroadcastInterface {
                 storage.removeObject(QueuedCommand.class, new Request(
                         new Condition.Equals("id", command.getId())));
 
+                transitionQueuedToSent(deviceId, command.getType());
+
                 Event event = new Event(Event.TYPE_QUEUED_COMMAND_SENT, command.getDeviceId());
                 event.set("id", command.getId());
                 events.put(event, null);
@@ -144,6 +170,23 @@ public class CommandsManager implements BroadcastInterface {
             return commands.stream().map(QueuedCommand::toCommand).toList();
         } catch (StorageException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    private void transitionQueuedToSent(long deviceId, String type) throws StorageException {
+        var sentCommands = storage.getObjects(SentCommand.class, new Request(
+                new Columns.All(),
+                new Condition.And(
+                        new Condition.Equals("deviceId", deviceId),
+                        new Condition.Equals("type", type),
+                        new Condition.Equals("status", SentCommand.STATUS_QUEUED)),
+                new Order("id", false, 1)));
+        for (var sentCommand : sentCommands) {
+            sentCommand.setStatus(SentCommand.STATUS_SENT);
+            sentCommand.setSentTime(new Date());
+            storage.updateObject(sentCommand, new Request(
+                    new Columns.Include("status", "senttime"),
+                    new Condition.Equals("id", sentCommand.getId())));
         }
     }
 
@@ -156,6 +199,65 @@ public class CommandsManager implements BroadcastInterface {
                     deviceSession.sendCommand(command);
                 }
             }
+        }
+    }
+
+    public SentCommand acknowledgeCommand(long deviceId, String result) {
+        try {
+            var sentCommands = storage.getObjects(SentCommand.class, new Request(
+                    new Columns.All(),
+                    new Condition.Equals("deviceId", deviceId),
+                    new Order("id", false, 1)));
+            if (!sentCommands.isEmpty()) {
+                SentCommand sentCommand = sentCommands.iterator().next();
+                if (!SentCommand.STATUS_SENT.equals(sentCommand.getStatus())
+                        && !SentCommand.STATUS_TIMEOUT.equals(sentCommand.getStatus())) {
+                    return null;
+                }
+                sentCommand.setStatus(SentCommand.STATUS_COMPLETED);
+                sentCommand.setAcknowledgedTime(new Date());
+                sentCommand.setResult(result);
+                storage.updateObject(sentCommand, new Request(
+                        new Columns.Include("status", "acknowledgedtime", "result"),
+                        new Condition.Equals("id", sentCommand.getId())));
+                return sentCommand;
+            }
+        } catch (StorageException e) {
+            throw new RuntimeException(e);
+        }
+        return null;
+    }
+
+    public int markTimedOutCommands(long timeoutMs) {
+        try {
+            Date cutoff = new Date(System.currentTimeMillis() - timeoutMs);
+            var timedOutCommands = storage.getObjects(SentCommand.class, new Request(
+                    new Columns.All(),
+                    new Condition.And(
+                            new Condition.Equals("status", SentCommand.STATUS_SENT),
+                            new Condition.Compare("sentTime", "<", cutoff))));
+            int count = 0;
+            for (var sentCommand : timedOutCommands) {
+                sentCommand.setStatus(SentCommand.STATUS_TIMEOUT);
+                storage.updateObject(sentCommand, new Request(
+                        new Columns.Include("status"),
+                        new Condition.Equals("id", sentCommand.getId())));
+                count++;
+            }
+            return count;
+        } catch (StorageException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    public Collection<SentCommand> getSentCommands(long deviceId) {
+        try {
+            return storage.getObjects(SentCommand.class, new Request(
+                    new Columns.All(),
+                    new Condition.Equals("deviceId", deviceId),
+                    new Order("id", true, 100)));
+        } catch (StorageException e) {
+            throw new RuntimeException(e);
         }
     }
 

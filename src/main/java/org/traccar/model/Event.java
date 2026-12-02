@@ -111,4 +111,14 @@ public class Event extends Message {
         this.maintenanceId = maintenanceId;
     }
 
+    private long sentCommandId = 0;
+
+    public long getSentCommandId() {
+        return sentCommandId;
+    }
+
+    public void setSentCommandId(long sentCommandId) {
+        this.sentCommandId = sentCommandId;
+    }
+
 }

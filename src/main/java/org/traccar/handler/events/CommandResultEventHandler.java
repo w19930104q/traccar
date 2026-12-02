@@ -17,20 +17,32 @@ package org.traccar.handler.events;
 
 import org.traccar.model.Event;
 import org.traccar.model.Position;
+import org.traccar.model.SentCommand;
+import org.traccar.database.CommandsManager;
 
 import jakarta.inject.Inject;
 
 public class CommandResultEventHandler extends BaseEventHandler {
 
+    private final CommandsManager commandsManager;
+
     @Inject
-    public CommandResultEventHandler() {}
+    public CommandResultEventHandler(CommandsManager commandsManager) {
+        this.commandsManager = commandsManager;
+    }
 
     @Override
     public void onPosition(Position position, Callback callback) {
         Object commandResult = position.getAttributes().get(Position.KEY_RESULT);
         if (commandResult != null) {
+            SentCommand sentCommand = commandsManager.acknowledgeCommand(
+                    position.getDeviceId(), (String) commandResult);
+
             Event event = new Event(Event.TYPE_COMMAND_RESULT, position);
             event.set(Position.KEY_RESULT, (String) commandResult);
+            if (sentCommand != null) {
+                event.setSentCommandId(sentCommand.getId());
+            }
             callback.eventDetected(event);
         }
     }
