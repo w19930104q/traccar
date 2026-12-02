@@ -68,10 +68,10 @@ public class NotificationFormatter {
             velocityContext.put("distanceUnit", UserUtil.getDistanceUnit(server, user));
             velocityContext.put("volumeUnit", UserUtil.getVolumeUnit(server, user));
         }
-        if (event.getGeofenceId() != 0) {
+        if (event.getGeofenceId() != 0 && !user.getTemporary()) {
             velocityContext.put("geofence", cacheManager.getObject(Geofence.class, event.getGeofenceId()));
         }
-        if (event.getMaintenanceId() != 0) {
+        if (event.getMaintenanceId() != 0 && !user.getTemporary()) {
             velocityContext.put("maintenance", cacheManager.getObject(Maintenance.class, event.getMaintenanceId()));
         }
         String eventDriverUniqueId = event.getString(Position.KEY_DRIVER_UNIQUE_ID);

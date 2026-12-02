@@ -30,6 +30,11 @@ public class AlarmEventHandler extends BasePositionEventHandler {
 
     private final boolean ignoreDuplicates;
 
+    private static final Set<String> GEOFENCE_ALARMS = Set.of(
+            Position.ALARM_GEOFENCE,
+            Position.ALARM_GEOFENCE_ENTER,
+            Position.ALARM_GEOFENCE_EXIT);
+
     @Inject
     public AlarmEventHandler(Config config, CacheManager cacheManager) {
         super(cacheManager);
@@ -41,19 +46,22 @@ public class AlarmEventHandler extends BasePositionEventHandler {
         String alarmString = position.getString(Position.KEY_ALARM);
         if (alarmString != null) {
             Set<String> alarms = new HashSet<>(Arrays.asList(alarmString.split(",")));
-            if (ignoreDuplicates) {
-                if (lastPosition != null) {
-                    String lastAlarmString = lastPosition.getString(Position.KEY_ALARM);
-                    if (lastAlarmString != null) {
-                        Set<String> lastAlarms = new HashSet<>(Arrays.asList(lastAlarmString.split(",")));
-                        alarms.removeAll(lastAlarms);
+            alarms.removeAll(GEOFENCE_ALARMS);
+            if (!alarms.isEmpty()) {
+                if (ignoreDuplicates) {
+                    if (lastPosition != null) {
+                        String lastAlarmString = lastPosition.getString(Position.KEY_ALARM);
+                        if (lastAlarmString != null) {
+                            Set<String> lastAlarms = new HashSet<>(Arrays.asList(lastAlarmString.split(",")));
+                            alarms.removeAll(lastAlarms);
+                        }
                     }
                 }
-            }
-            for (String alarm : alarms) {
-                Event event = new Event(Event.TYPE_ALARM, position);
-                event.set(Position.KEY_ALARM, alarm);
-                callback.eventDetected(event);
+                for (String alarm : alarms) {
+                    Event event = new Event(Event.TYPE_ALARM, position);
+                    event.set(Position.KEY_ALARM, alarm);
+                    callback.eventDetected(event);
+                }
             }
         }
     }

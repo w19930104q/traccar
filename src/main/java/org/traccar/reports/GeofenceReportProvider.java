@@ -18,6 +18,7 @@ package org.traccar.reports;
 import org.traccar.helper.model.DeviceUtil;
 import org.traccar.model.Device;
 import org.traccar.model.Event;
+import org.traccar.model.Geofence;
 import org.traccar.reports.common.ReportUtils;
 import org.traccar.reports.model.GeofenceReportItem;
 import org.traccar.storage.Storage;
@@ -64,6 +65,8 @@ public class GeofenceReportProvider {
             Date from, Date to) throws StorageException {
         reportUtils.checkPeriodLimit(from, to);
 
+        boolean allGeofences = geofenceIds == null || geofenceIds.isEmpty();
+
         var result = new ArrayList<GeofenceReportItem>();
         for (Device device : DeviceUtil.getAccessibleDevices(storage, userId, deviceIds, groupIds)) {
             var openEvents = new HashMap<Long, Event>();
@@ -71,7 +74,13 @@ public class GeofenceReportProvider {
                 for (var iterator = events.iterator(); iterator.hasNext();) {
                     Event event = iterator.next();
                     long geofenceId = event.getGeofenceId();
-                    if (geofenceIds.contains(geofenceId)) {
+                    if (geofenceId == 0) {
+                        continue;
+                    }
+                    if (reportUtils.getObject(userId, Geofence.class, geofenceId) == null) {
+                        continue;
+                    }
+                    if (allGeofences || geofenceIds.contains(geofenceId)) {
                         if (Event.TYPE_GEOFENCE_ENTER.equals(event.getType())) {
                             openEvents.put(geofenceId, event);
                         } else if (Event.TYPE_GEOFENCE_EXIT.equals(event.getType())) {
